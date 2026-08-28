@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>太阳能辐照预测系统</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: "Microsoft YaHei", sans-serif;
+      background: linear-gradient(135deg, #0b1e3a 0%, #16406e 60%, #1c5a96 100%);
+      min-height: 100vh;
+      padding: 30px 20px;
+      color: #e8f1fb;
+    }
+    .container { max-width: 760px; margin: 0 auto; }
+    h1 {
+      text-align: center;
+      font-size: 28px;
+      margin-bottom: 6px;
+      letter-spacing: 2px;
+    }
+    .subtitle {
+      text-align: center;
+      color: #9fc3e8;
+      font-size: 14px;
+      margin-bottom: 28px;
+    }
+    .card {
+      background: rgba(255,255,255,0.08);
+      backdrop-filter: blur(8px);
+      border-radius: 16px;
+      padding: 24px 28px;
+      margin-bottom: 20px;
+      border: 1px solid rgba(255,255,255,0.12);
+      box-shadow: 0 8px 32px rgba(0,0,0,0.25);
+    }
+    label { display: block; font-size: 14px; margin-bottom: 6px; color: #cfe3f7; }
+    input[type="number"], input[type="text"] {
+      width: 100%;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(0,0,0,0.25);
+      color: #fff;
+      font-size: 15px;
+      margin-bottom: 16px;
+    }
+    input:focus { outline: none; border-color: #4da3ff; }
+    .btn {
+      width: 100%;
+      padding: 12px;
+      font-size: 16px;
+      font-weight: bold;
+      border: none;
+      border-radius: 10px;
+      background: linear-gradient(90deg, #ff9d2e, #ff6b35);
+      color: #fff;
+      cursor: pointer;
+      transition: transform 0.15s, box-shadow 0.15s;
+    }
+    .btn:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(255,140,50,0.4); }
+    .btn:active { transform: translateY(0); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn.secondary {
+      background: rgba(77,163,255,0.25);
+      border: 1px solid rgba(77,163,255,0.5);
+      margin-bottom: 16px;
+    }
+    .result-box {
+      background: rgba(0,0,0,0.25);
+      border-radius: 10px;
+      padding: 16px;
+      margin-top: 16px;
+      min-height: 44px;
+      font-size: 15px;
+      line-height: 1.6;
+    }
+    .chart { width: 100%; height: 280px; margin-top: 16px; }
+    .tag {
+      display: inline-block;
+      background: rgba(77,163,255,0.2);
+      border: 1px solid rgba(77,163,255,0.5);
+      color: #9fc3e8;
+      padding: 2px 10px;
+      border-radius: 20px;
+      font-size: 12px;
+      margin-left: 8px;
+      vertical-align: middle;
+    }
+    .hint { font-size: 12px; color: #7fa3c8; margin-top: -10px; margin-bottom: 16px; }
+    .error { color: #ff8a8a; }
+    .ok { color: #7ce8a6; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>太阳能辐照预测系统</h1>
+    <p class="subtitle">AI 驱动 · 真实气象数据 · 自动获取 <span class="tag">演示版</span></p>
+
+    <!-- 输入卡片 -->
+    <div class="card">
+      <label for="city">城市（输入城市名，自动获取该城市真实辐照数据）</label>
+      <input type="text" id="city" value="扬州" placeholder="如：扬州、北京、上海，或拼音 Yangzhou">
+      <p class="hint">支持：扬州、北京、上海、广州、深圳、南京、苏州、杭州、武汉、成都、西安、重庆（可输入其他城市，用拼音更稳）</p>
+
+      <button class="btn secondary" id="fetchBtn">自动获取数据</button>
+
+      <label for="history">历史辐照数据（MJ/m²，逗号分隔）</label>
+      <input type="text" id="history" placeholder="点上方按钮自动填入，也可手动填写">
+      <p class="hint" id="dataHint">点击"自动获取数据"，会从免费气象 API 拉取该城市最近 7 天的真实数据</p>
+
+      <label for="days">预测天数（未来几天）</label>
+      <input type="number" id="days" value="7" min="1" max="30">
+
+      <button class="btn" id="btn">开始预测</button>
+
+      <div class="result-box" id="result">点"开始预测"，这里会显示结果</div>
+    </div>
+
+    <!-- 结果图表卡片 -->
+    <div class="card">
+      <label>预测趋势图（蓝线=预测，橙点=真实历史）</label>
+      <div class="chart" id="chart"></div>
+    </div>
+  </div>
+
+  <!-- ECharts 图表库（CDN） -->
+  <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+
+  <script>
+    // ========== 统一请求封装（第 7 课） ==========
+    async function api(url, data) {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data)
+      });
+      const body = await res.json();
+
+      if (body.code === 0) {
+        return body.data;            // 成功：直接拿数据
+      } else {
+        throw new Error(body.message); // 失败：抛错误给调用方处理
+      }
+    }
+
+    // ========== 自动获取数据 ==========
+    document.getElementById("fetchBtn").addEventListener("click", async function () {
+      const btn = this;
+      const city = document.getElementById("city").value.trim();
+      const hint = document.getElementById("dataHint");
+
+      if (!city) { hint.innerHTML = '<span class="error">请先输入城市名</span>'; return; }
+
+      btn.disabled = true;
+      hint.textContent = "正在获取 " + city + " 的真实数据…";
+
+      try {
+        const data = await api("/api/fetch_data", { city: city });
+        document.getElementById("history").value = data.history.join(", ");
+        hint.innerHTML = '<span class="ok">✓ 已获取 ' + data.city + ' 最近 7 天真实辐照数据（' + data.unit + "）</span>";
+      } catch (e) {
+        hint.innerHTML = '<span class="error">获取失败：' + e.message + "</span>";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // ========== 预测 ==========
+    document.getElementById("btn").addEventListener("click", async function () {
+      const btn = this;
+      const resultBox = document.getElementById("result");
+
+      const days = parseInt(document.getElementById("days").value, 10);
+      const city = document.getElementById("city").value.trim();
+      const history = document.getElementById("history").value
+        .split(",").map(x => parseFloat(x.trim())).filter(x => !isNaN(x));
+
+      btn.disabled = true;
+      resultBox.textContent = "预测中…";
+      resultBox.className = "result-box";
+
+      try {
+        // 传城市（自动取数）；如果城市为空，就只用手动填的历史数据
+        const data = await api("/api/predict", {
+          days: days,
+          city: city || undefined,
+          history: history
+        });
+
+        resultBox.innerHTML =
+          "预测结果：" + data.prediction.join(", ") + " " + data.unit;
+        drawChart(data);
+      } catch (e) {
+        resultBox.innerHTML = '<span class="error">出错了：' + e.message + "</span>";
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // ========== 画趋势图（ECharts） ==========
+    let chart = null;
+    function drawChart(data) {
+      if (!chart) {
+        chart = echarts.init(document.getElementById("chart"));
+      }
+
+      const predDays = data.prediction.map((_, i) => "第" + (i + 1) + "天");
+      const histDays = data.history.map((_, i) => "历史" + (i + 1) + "天");
+
+      chart.setOption({
+        backgroundColor: "transparent",
+        textStyle: { color: "#cfe3f7" },
+        tooltip: { trigger: "axis" },
+        legend: { textStyle: { color: "#cfe3f7" }, top: 0 },
+        grid: { left: 50, right: 20, top: 40, bottom: 30 },
+        xAxis: {
+          type: "category",
+          data: [...histDays, ...predDays],
+          axisLine: { lineStyle: { color: "#5b83ad" } }
+        },
+        yAxis: {
+          type: "value",
+          name: "MJ/m²",
+          axisLine: { lineStyle: { color: "#5b83ad" } },
+          splitLine: { lineStyle: { color: "rgba(255,255,255,0.1)" } }
+        },
+        series: [
+          {
+            name: "历史数据",
+            data: data.history,
+            type: "line",
+            symbol: "circle",
+            symbolSize: 8,
+            lineStyle: { width: 2, color: "#ff9d2e", type: "dashed" },
+            itemStyle: { color: "#ff9d2e" }
+          },
+          {
+            name: "预测值",
+            data: [...data.history.map(() => null), ...data.prediction],
+            type: "line",
+            smooth: true,
+            symbol: "circle",
+            symbolSize: 8,
+            lineStyle: { width: 3, color: "#4da3ff" },
+            itemStyle: { color: "#4da3ff" },
+            areaStyle: {
+              color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+                { offset: 0, color: "rgba(77,163,255,0.4)" },
+                { offset: 1, color: "rgba(77,163,255,0.02)" }
+              ])
+            }
+          }
+        ]
+      });
+    }
+
+    window.addEventListener("resize", () => chart && chart.resize());
+  </script>
+</body>
+</html>
